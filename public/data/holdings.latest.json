@@ -1893214,5 +1893214,21 @@
     "shelfName": "[달성군립]종합자료실",
     "registeredAt": "2026-11-27",
     "registrationNumber": ""
+  },
+  {
+    "id": "holding:127081:9791175230576:트294ᄇ:2026-11-27:2027트렌드노트:108",
+    "dedupeKey": "holding:127081:9791175230576:트294ᄇ:2026-11-27:2027트렌드노트",
+    "libCode": "127081",
+    "libraryName": "달성군립도서관",
+    "title": "2027 트렌드 노트",
+    "author": "박현영 [외]지음",
+    "publisher": "북스톤",
+    "publicationYear": "2026",
+    "isbn": "9791175230576",
+    "kdc": "325.581",
+    "callNumber": "트294ㅂ",
+    "shelfName": "[달성군립]종합자료실",
+    "registeredAt": "2026-11-27",
+    "registrationNumber": ""
   }
 ]
