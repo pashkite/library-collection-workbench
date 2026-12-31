@@ -373,6 +373,10 @@ tbody tr:hover {
   border-radius: 2px;
 }
 
+.collection-page > .status-message {
+  margin-bottom: 16px;
+}
+
 .info-list div {
   padding-bottom: 8px;
 }

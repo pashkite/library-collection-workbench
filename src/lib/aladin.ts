@@ -5,6 +5,7 @@ import { getAladinKey } from './settingsStorage'
 const API_URL = 'https://www.aladin.co.kr/ttb/api/ItemLookUp.aspx'
 const CACHE_KEY = 'aladin-detail-cache-v2'
 const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000
+const MAX_CACHE_ENTRIES = 1000
 
 interface AladinRawItem {
   isbn?: string
@@ -36,16 +37,35 @@ interface AladinRawResponse {
 
 type CacheShape = Record<string, AladinBookDetail>
 
+let parsedCache: { source: string; value: CacheShape } | undefined
+
 function readCache(): CacheShape {
+  const source = localStorage.getItem(CACHE_KEY) ?? '{}'
+  // 표지 수만큼 반복해서 읽으므로, 내용이 같으면 다시 해석하지 않습니다.
+  if (parsedCache?.source === source) return parsedCache.value
   try {
-    return JSON.parse(localStorage.getItem(CACHE_KEY) ?? '{}') as CacheShape
+    parsedCache = { source, value: JSON.parse(source) as CacheShape }
+    return parsedCache.value
   } catch {
     return {}
   }
 }
 
-function writeCache(cache: CacheShape) {
-  localStorage.setItem(CACHE_KEY, JSON.stringify(cache))
+/** 최근에 조회한 항목부터 남깁니다. 저장공간이 부족하면 오래된 항목을 줄여 다시 시도합니다. */
+function saveToCache(isbn: string, detail: AladinBookDetail) {
+  let entries = Object.entries({ ...readCache(), [isbn]: detail })
+    .sort(([, left], [, right]) => (right.cachedAt ?? '').localeCompare(left.cachedAt ?? ''))
+    .slice(0, MAX_CACHE_ENTRIES)
+
+  while (entries.length > 0) {
+    try {
+      localStorage.setItem(CACHE_KEY, JSON.stringify(Object.fromEntries(entries)))
+      return
+    } catch {
+      entries = entries.slice(0, Math.floor(entries.length / 2))
+    }
+  }
+  // 저장하지 못해도 조회한 표지와 상세정보는 그대로 보여 줍니다.
 }
 
 function normalizeRawItem(item: AladinRawItem): AladinBookDetail {
@@ -114,14 +134,15 @@ function requestJsonp(url: URL): Promise<AladinRawResponse> {
   })
 }
 
+export class AladinNotFoundError extends Error {}
+
 export async function lookupAladinDetail(isbn: string, forceRefresh = false) {
   const normalizedIsbn = normalizeIsbn(isbn)
   if (!normalizedIsbn) throw new Error('ISBN을 입력하세요.')
   const key = getAladinKey()
   if (!key) throw new Error('설정 화면에서 알라딘 TTB Key를 먼저 저장하세요.')
 
-  const cache = readCache()
-  const cached = cache[normalizedIsbn]
+  const cached = readCache()[normalizedIsbn]
   const cachedAt = cached?.cachedAt ? Date.parse(cached.cachedAt) : 0
   if (!forceRefresh && cached?.coverUrl && Date.now() - cachedAt < CACHE_TTL_MS) return cached
 
@@ -137,11 +158,10 @@ export async function lookupAladinDetail(isbn: string, forceRefresh = false) {
   const payload = await requestJsonp(url)
   if (payload.errorMessage) throw new Error(payload.errorMessage)
   const item = payload.item?.[0]
-  if (!item) throw new Error('알라딘에서 해당 ISBN의 상세정보를 찾지 못했습니다.')
+  if (!item) throw new AladinNotFoundError('알라딘에서 해당 ISBN의 상세정보를 찾지 못했습니다.')
 
   const detail = normalizeRawItem(item)
-  cache[normalizedIsbn] = detail
-  writeCache(cache)
+  saveToCache(normalizedIsbn, detail)
   return detail
 }
 
