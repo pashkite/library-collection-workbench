@@ -51,7 +51,8 @@ GitHub Pages 배포 워크플로는 `main` 브랜치에 push하면 자동으로 
 
 ## 주요 기능
 
-- 앱 시작 시 `public/data/holdings.meta.json`, `public/data/holdings.latest.json`을 확인하고 IndexedDB에 저장
+- 빌드 시 `public/data/holdings.latest.json`을 경량 파일(`holdings.compact.json`)과 내용 버전(`holdings.version.json`)으로 변환
+- 앱 시작 시 내용 버전을 확인해 소장목록이 바뀐 경우에만 내려받아 IndexedDB에 저장
 - 소장도서 도서명, 저자, 출판사, ISBN 검색
 - 소장목록 전체 또는 검색 결과 엑셀 다운로드
 - 신간도서 기간, KDC 대분류, 발행연도, 서지 조건 필터

@@ -5,8 +5,7 @@ import type {
   WorkbookPreview,
 } from '../types/library'
 import { normalizeIsbn } from '../utils/normalize'
-import { findSimilarHoldings } from './libraryDb'
-import { findHoldingByIsbn } from './libraryDbExtras'
+import { findHoldingByIsbn, findSimilarHoldings } from './libraryDb'
 
 async function loadXlsx() {
   return import('xlsx')

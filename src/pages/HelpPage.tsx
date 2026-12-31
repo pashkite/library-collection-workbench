@@ -16,7 +16,7 @@ type SubmissionState = 'idle' | 'sending' | 'sent' | 'error'
 const sections = [
   {
     title: '처음 사용하는 방법',
-    body: '앱을 열면 public/data/holdings.meta.json과 holdings.latest.json을 확인한 뒤 IndexedDB에 저장합니다. 준비 완료 후 홈으로 이동하세요.',
+    body: '앱을 열면 소장목록이 바뀌었는지 확인하고, 바뀐 경우에만 내려받아 브라우저(IndexedDB)에 저장합니다. 준비 완료 후 홈으로 이동하세요.',
   },
   {
     title: '소장목록 기준일 확인',
