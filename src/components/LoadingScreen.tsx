@@ -1,21 +1,18 @@
-import { BookOpen, CheckCircle2, Database } from 'lucide-react'
-import type { BootstrapProgress, StoredBookHolding } from '../types/library'
+import { BookOpen, Database } from 'lucide-react'
+import type { BootstrapProgress } from '../types/library'
 
 interface LoadingScreenProps {
   progress: BootstrapProgress
-  sampleBook?: StoredBookHolding
-  onComplete?: () => void
 }
 
-export function LoadingScreen({ progress, sampleBook, onComplete }: LoadingScreenProps) {
+export function LoadingScreen({ progress }: LoadingScreenProps) {
   const displayPercent = Math.max(0, Math.min(100, progress.percent))
-  const complete = displayPercent >= 100
   const processedLabel = progress.processed.toLocaleString()
   const totalLabel = progress.total.toLocaleString()
-  const waitingForFirstStoredRow = progress.total > 0 && progress.processed === 0 && !complete
+  const waitingForFirstStoredRow = progress.total > 0 && progress.processed === 0
 
   return (
-    <main className="board-loading-shell" aria-busy={!complete}>
+    <main className="board-loading-shell" aria-busy="true">
       <section className="board-loading-card" aria-label="소장목록 준비 상태">
         <header className="board-loading-header">
           <span className="board-loading-logo" aria-hidden="true">
@@ -23,7 +20,7 @@ export function LoadingScreen({ progress, sampleBook, onComplete }: LoadingScree
           </span>
           <div>
             <p>장서 워크벤치</p>
-            <h1>{complete ? '소장목록 준비가 완료되었습니다.' : '소장목록을 불러오고 있습니다.'}</h1>
+            <h1>소장목록을 불러오고 있습니다.</h1>
           </div>
         </header>
 
@@ -55,20 +52,7 @@ export function LoadingScreen({ progress, sampleBook, onComplete }: LoadingScree
             </dt>
             <dd>{processedLabel} / {totalLabel}</dd>
           </div>
-          <div>
-            <dt>
-              <BookOpen size={15} aria-hidden="true" /> 확인 중인 자료
-            </dt>
-            <dd>{sampleBook?.title ?? '소장자료 정보 확인 중'}</dd>
-          </div>
         </dl>
-
-        {complete && onComplete ? (
-          <button type="button" className="primary-button board-loading-button" onClick={onComplete}>
-            <CheckCircle2 size={17} aria-hidden="true" />
-            장서 워크벤치 열기
-          </button>
-        ) : null}
       </section>
     </main>
   )

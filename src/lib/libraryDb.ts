@@ -1,4 +1,4 @@
-import { openDB, type DBSchema } from 'idb'
+import { deleteDB, openDB, type DBSchema, type IDBPDatabase } from 'idb'
 import type {
   DataMeta,
   HoldingSearchFilters,
@@ -8,35 +8,27 @@ import type {
   PurchaseCandidate,
   StoredBookHolding,
 } from '../types/library'
+import { decodeHoldings, type CompactHoldings } from './compactHoldings'
 import { normalizeCompact, normalizeIsbn, normalizeKdc, normalizeText } from '../utils/normalize'
 
-interface KeyValueRecord {
-  key: string
-  value: unknown
+interface HoldingsRecord {
+  version: string
+  count: number
+  /** 내려받은 CompactHoldings JSON 원본. 한 건씩 저장하는 것보다 훨씬 빠릅니다. */
+  source: ArrayBuffer
 }
 
 interface LibraryWorkDb extends DBSchema {
-  holdings: {
-    key: string
-    value: StoredBookHolding
-    indexes: {
-      'by-title': string
-      'by-author': string
-      'by-publisher': string
-      'by-isbn': string
-      'by-kdc': string
-    }
-  }
-  meta: {
-    key: string
-    value: KeyValueRecord
-  }
+  holdings: { key: string; value: HoldingsRecord }
+  /** 큰 원본을 읽지 않고 버전과 건수를 확인하기 위한 요약입니다. */
+  info: { key: string; value: Omit<HoldingsRecord, 'source'> & { meta: DataMeta } }
 }
 
 type MaterialType = 'book' | 'nonbook'
 
 interface SearchDataset {
   rows: StoredBookHolding[]
+  byIsbn: Map<string, StoredBookHolding>
   byShelf: Map<string, StoredBookHolding[]>
   byMaterial: Record<MaterialType, StoredBookHolding[]>
   newGeneralRows: StoredBookHolding[]
@@ -48,14 +40,16 @@ interface CachedNewReleaseRows {
   undatedCount: number
 }
 
-const DB_NAME = 'library-collection-workbench'
+// 이전 버전 탭이 열려 있어도 업그레이드 대기로 멈추지 않도록 새 이름을 사용합니다.
+const DB_NAME = 'library-collection-workbench-v2'
+const LEGACY_DB_NAME = 'library-collection-workbench'
 const DB_VERSION = 1
-const META_KEY = 'holdings-meta'
-const STORE_CHUNK_SIZE = 1000
+const CURRENT_KEY = 'current'
 const MAX_QUERY_CACHE_ENTRIES = 8
 const NEW_GENERAL_SHELF_LABEL = '[신간] 종합자료실'
 const NEW_GENERAL_LOOKBACK_DAYS = 90
 
+let dbPromise: Promise<IDBPDatabase<LibraryWorkDb>> | undefined
 let searchDatasetPromise: Promise<SearchDataset> | undefined
 const materialTypeCache = new WeakMap<StoredBookHolding, MaterialType>()
 const holdingQueryCache = new Map<string, StoredBookHolding[]>()
@@ -115,82 +109,65 @@ function isNewGeneralShelfName(value: string) {
   return normalized.includes('신간') && normalized.includes('종합자료실')
 }
 
-export async function getDb() {
-  return openDB<LibraryWorkDb>(DB_NAME, DB_VERSION, {
+function getDb() {
+  dbPromise ??= openDB<LibraryWorkDb>(DB_NAME, DB_VERSION, {
     upgrade(db) {
-      if (!db.objectStoreNames.contains('holdings')) {
-        const store = db.createObjectStore('holdings', { keyPath: 'id' })
-        store.createIndex('by-title', 'normalizedTitle')
-        store.createIndex('by-author', 'normalizedAuthor')
-        store.createIndex('by-publisher', 'normalizedPublisher')
-        store.createIndex('by-isbn', 'normalizedIsbn')
-        store.createIndex('by-kdc', 'normalizedKdc')
-      }
-
-      if (!db.objectStoreNames.contains('meta')) {
-        db.createObjectStore('meta', { keyPath: 'key' })
-      }
+      db.createObjectStore('holdings')
+      db.createObjectStore('info')
     },
+    terminated() {
+      dbPromise = undefined
+    },
+  }).catch((error: unknown) => {
+    dbPromise = undefined
+    throw error
   })
+  return dbPromise
 }
 
+/** 목록과 요약을 한 트랜잭션으로 교체합니다. */
 export async function replaceHoldings(
-  rows: StoredBookHolding[],
+  source: ArrayBuffer,
+  data: CompactHoldings,
   meta: DataMeta,
-  onProgress?: (processed: number, total: number) => void,
-) {
-  invalidateRuntimeSearchCaches()
+): Promise<void> {
   const db = await getDb()
-  const resetTransaction = db.transaction(['holdings', 'meta'], 'readwrite')
-  await resetTransaction.objectStore('holdings').clear()
-  await resetTransaction.objectStore('meta').delete(META_KEY)
-  await resetTransaction.done
-
-  for (let index = 0; index < rows.length; index += STORE_CHUNK_SIZE) {
-    const transaction = db.transaction('holdings', 'readwrite')
-    const store = transaction.objectStore('holdings')
-    const chunk = rows.slice(index, index + STORE_CHUNK_SIZE)
-
-    for (const row of chunk) {
-      store.put(row)
-    }
-
-    await transaction.done
-    const processed = Math.min(index + chunk.length, rows.length)
-    onProgress?.(processed, rows.length)
-  }
-
-  await updateStoredMeta(meta)
+  const { version } = data
+  const count = data.columns.title.length
+  const transaction = db.transaction(['holdings', 'info'], 'readwrite')
+  await Promise.all([
+    transaction.objectStore('holdings').put({ version, count, source }, CURRENT_KEY),
+    transaction.objectStore('info').put({ version, count, meta }, CURRENT_KEY),
+    transaction.done,
+  ])
   invalidateRuntimeSearchCaches()
+  // 방금 해석한 데이터를 그대로 써서 저장소를 다시 읽지 않습니다.
+  searchDatasetPromise = Promise.resolve(
+    buildSearchDataset(decodeHoldings(data, meta.baseDate), meta),
+  )
+
+  // 이전 형식의 저장소는 더 이상 쓰지 않으므로 공간을 돌려줍니다.
+  void deleteDB(LEGACY_DB_NAME).catch(() => undefined)
 }
 
 export async function updateStoredMeta(meta: DataMeta) {
   const db = await getDb()
-  const transaction = db.transaction('meta', 'readwrite')
-  await transaction.objectStore('meta').put({ key: META_KEY, value: meta })
+  const transaction = db.transaction('info', 'readwrite')
+  const info = await transaction.store.get(CURRENT_KEY)
+  if (info) await transaction.store.put({ ...info, meta }, CURRENT_KEY)
   await transaction.done
+  invalidateRuntimeSearchCaches()
 }
 
-export async function getStoredMeta(): Promise<DataMeta | undefined> {
+export async function getStoredVersion(): Promise<string | undefined> {
   const db = await getDb()
-  const record = await db.get('meta', META_KEY)
-  return record?.value as DataMeta | undefined
+  return (await db.get('info', CURRENT_KEY))?.version
 }
 
-export async function getHoldingsCount(): Promise<number> {
+export async function getStoredDataInfo(): Promise<{ meta?: DataMeta; count: number }> {
   const db = await getDb()
-  return db.count('holdings')
-}
-
-export async function getStoredDataInfo() {
-  const [meta, count] = await Promise.all([getStoredMeta(), getHoldingsCount()])
-  return { meta, count }
-}
-
-export async function getSampleHolding(): Promise<StoredBookHolding | undefined> {
-  const db = await getDb()
-  const cursor = await db.transaction('holdings').store.openCursor()
-  return cursor?.value
+  const info = await db.get('info', CURRENT_KEY)
+  return { meta: info?.meta, count: info?.count ?? 0 }
 }
 
 export async function searchHoldings(
@@ -218,20 +195,8 @@ export async function searchHoldings(
   )
 
   if (!hasAnyFilter) {
-    const db = await getDb()
-    const total = await db.count('holdings')
-    const rows: StoredBookHolding[] = []
-    const store = db.transaction('holdings').store
-    let cursor = await store.openCursor()
-    if (cursor && offset > 0) cursor = await cursor.advance(offset)
-
-    while (cursor && rows.length < pageSize) {
-      rows.push(cursor.value)
-      cursor = await cursor.continue()
-    }
-
-    void getSearchDataset().catch(() => undefined)
-    return { rows, total, page, pageSize }
+    const { rows } = await getSearchDataset()
+    return { rows: rows.slice(offset, offset + pageSize), total: rows.length, page, pageSize }
   }
 
   const queryKey = holdingQueryKey(filters)
@@ -317,54 +282,78 @@ function getCachedMaterialType(row: StoredBookHolding): MaterialType {
   return materialType
 }
 
-async function getSearchDataset(): Promise<SearchDataset> {
-  if (!searchDatasetPromise) {
-    searchDatasetPromise = (async () => {
-      const db = await getDb()
-      const [rows, meta] = await Promise.all([db.getAll('holdings'), getStoredMeta()])
-      const byShelf = new Map<string, StoredBookHolding[]>()
-      const byMaterial: Record<MaterialType, StoredBookHolding[]> = {
-        book: [],
-        nonbook: [],
-      }
-
-      for (const row of rows) {
-        const materialType = getCachedMaterialType(row)
-        byMaterial[materialType].push(row)
-
-        if (row.shelfName) {
-          const shelfRows = byShelf.get(row.shelfName)
-          if (shelfRows) shelfRows.push(row)
-          else byShelf.set(row.shelfName, [row])
-        }
-      }
-
-      const actualNewGeneralRows = [...byShelf.entries()]
-        .filter(([shelfName]) => isNewGeneralShelfName(shelfName))
-        .flatMap(([, shelfRows]) => shelfRows)
-      const estimatedNewGeneralShelf = actualNewGeneralRows.length === 0
-      let newGeneralRows = actualNewGeneralRows
-
-      if (estimatedNewGeneralShelf) {
-        const latestRegisteredTime = rows.reduce((latest, row) => {
-          const time = parseDateValue(row.registeredAt)
-          return time !== undefined && time > latest ? time : latest
-        }, 0)
-        const baseTime =
-          (parseDateValue(meta?.baseDate ?? '') ?? latestRegisteredTime) || Date.now()
-        const cutoff = baseTime - (NEW_GENERAL_LOOKBACK_DAYS - 1) * 24 * 60 * 60 * 1000
-        newGeneralRows = rows.filter((row) => {
-          if (!normalizeText(row.shelfName).includes('종합자료실')) return false
-          const registeredTime = parseDateValue(row.registeredAt)
-          return registeredTime !== undefined && registeredTime >= cutoff
-        })
-      }
-
-      return { rows, byShelf, byMaterial, newGeneralRows, estimatedNewGeneralShelf }
-    })()
+function buildSearchDataset(rows: StoredBookHolding[], meta?: DataMeta): SearchDataset {
+  const byIsbn = new Map<string, StoredBookHolding>()
+  const byShelf = new Map<string, StoredBookHolding[]>()
+  const byMaterial: Record<MaterialType, StoredBookHolding[]> = {
+    book: [],
+    nonbook: [],
   }
 
+  for (const row of rows) {
+    if (row.normalizedIsbn && !byIsbn.has(row.normalizedIsbn)) byIsbn.set(row.normalizedIsbn, row)
+    const materialType = getCachedMaterialType(row)
+    byMaterial[materialType].push(row)
+
+    if (row.shelfName) {
+      const shelfRows = byShelf.get(row.shelfName)
+      if (shelfRows) shelfRows.push(row)
+      else byShelf.set(row.shelfName, [row])
+    }
+  }
+
+  const actualNewGeneralRows = [...byShelf.entries()]
+    .filter(([shelfName]) => isNewGeneralShelfName(shelfName))
+    .flatMap(([, shelfRows]) => shelfRows)
+  const estimatedNewGeneralShelf = actualNewGeneralRows.length === 0
+  let newGeneralRows = actualNewGeneralRows
+
+  if (estimatedNewGeneralShelf) {
+    const latestRegisteredTime = rows.reduce((latest, row) => {
+      const time = parseDateValue(row.registeredAt)
+      return time !== undefined && time > latest ? time : latest
+    }, 0)
+    const baseTime =
+      (parseDateValue(meta?.baseDate ?? '') ?? latestRegisteredTime) || Date.now()
+    const cutoff = baseTime - (NEW_GENERAL_LOOKBACK_DAYS - 1) * 24 * 60 * 60 * 1000
+    newGeneralRows = rows.filter((row) => {
+      if (!normalizeText(row.shelfName).includes('종합자료실')) return false
+      const registeredTime = parseDateValue(row.registeredAt)
+      return registeredTime !== undefined && registeredTime >= cutoff
+    })
+  }
+
+  return { rows, byIsbn, byShelf, byMaterial, newGeneralRows, estimatedNewGeneralShelf }
+}
+
+async function loadSearchDataset(): Promise<SearchDataset> {
+  const db = await getDb()
+  const transaction = db.transaction(['holdings', 'info'])
+  const [holdings, info] = await Promise.all([
+    transaction.objectStore('holdings').get(CURRENT_KEY),
+    transaction.objectStore('info').get(CURRENT_KEY),
+  ])
+  if (!holdings) return buildSearchDataset([])
+
+  const data = JSON.parse(new TextDecoder().decode(holdings.source)) as CompactHoldings
+  return buildSearchDataset(decodeHoldings(data, info?.meta.baseDate ?? ''), info?.meta)
+}
+
+function getSearchDataset(): Promise<SearchDataset> {
+  if (!searchDatasetPromise) {
+    const pending = loadSearchDataset()
+    searchDatasetPromise = pending
+    pending.catch(() => {
+      if (searchDatasetPromise === pending) searchDatasetPromise = undefined
+    })
+  }
   return searchDatasetPromise
+}
+
+export async function findHoldingByIsbn(isbn: string): Promise<StoredBookHolding | undefined> {
+  const normalizedIsbn = normalizeIsbn(isbn)
+  if (!normalizedIsbn) return undefined
+  return (await getSearchDataset()).byIsbn.get(normalizedIsbn)
 }
 
 function collectionCandidates(
@@ -565,12 +554,13 @@ export async function getAllHoldings(): Promise<StoredBookHolding[]> {
 }
 
 export async function clearHoldingsCache() {
-  invalidateRuntimeSearchCaches()
   const db = await getDb()
-  const transaction = db.transaction(['holdings', 'meta'], 'readwrite')
-  await transaction.objectStore('holdings').clear()
-  await transaction.objectStore('meta').delete(META_KEY)
-  await transaction.done
+  const transaction = db.transaction(['holdings', 'info'], 'readwrite')
+  await Promise.all([
+    transaction.objectStore('holdings').clear(),
+    transaction.objectStore('info').clear(),
+    transaction.done,
+  ])
   invalidateRuntimeSearchCaches()
 }
 

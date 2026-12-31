@@ -6,7 +6,7 @@ import { LoadingScreen } from './components/LoadingScreen'
 import { AppDataContext } from './lib/AppDataContext'
 import { bootstrapHoldings } from './lib/holdingsLoader'
 import { getStoredDataInfo } from './lib/libraryDb'
-import type { AppDataState, BootstrapProgress, DataMeta, StoredBookHolding } from './types/library'
+import type { AppDataState, BootstrapProgress, DataMeta } from './types/library'
 import './index.css'
 import './gallery.css'
 import './modern-workbench.css'
@@ -33,14 +33,8 @@ const SettingsPage = lazy(() =>
 const HelpPage = lazy(() => import('./pages/HelpPage').then((module) => ({ default: module.HelpPage })))
 
 type BootstrapState =
-  | { status: 'checking'; progress: BootstrapProgress; sampleBook?: StoredBookHolding }
+  | { status: 'checking'; progress: BootstrapProgress }
   | { status: 'ready'; data: AppDataState }
-  | {
-      status: 'complete'
-      data: AppDataState
-      progress: BootstrapProgress
-      sampleBook?: StoredBookHolding
-    }
   | {
       status: 'error'
       title: string
@@ -76,11 +70,7 @@ function App() {
 
     try {
       const result = await bootstrapHoldings((progress) => {
-        setState((current) => ({
-          status: 'checking',
-          progress,
-          sampleBook: current.status === 'checking' ? current.sampleBook : undefined,
-        }))
+        setState({ status: 'checking', progress })
       })
 
       const data = await getStoredDataInfo()
@@ -88,22 +78,6 @@ function App() {
         meta: data.meta ?? result.meta,
         totalCount: data.count,
         warning: result.warning,
-      }
-
-      if (result.updated) {
-        setState({
-          status: 'complete',
-          data: appData,
-          progress: {
-            stage: '사용 준비를 마무리하고 있습니다...',
-            percent: 100,
-            processed: data.count,
-            total: data.count,
-            message: '준비가 완료되었습니다. 최신 소장목록을 사용할 수 있습니다.',
-          },
-          sampleBook: result.sampleBook,
-        })
-        return
       }
 
       setState({ status: 'ready', data: appData })
@@ -131,7 +105,7 @@ function App() {
 
   const updateMeta = useCallback((meta?: DataMeta, totalCount?: number, warning?: string) => {
     setState((current) => {
-      if (current.status !== 'ready' && current.status !== 'complete') return current
+      if (current.status !== 'ready') return current
       return {
         status: 'ready',
         data: {
@@ -146,7 +120,7 @@ function App() {
   const contextValue = useMemo(
     () => ({
       data:
-        state.status === 'ready' || state.status === 'complete'
+        state.status === 'ready'
           ? state.data
           : ({ meta: undefined, totalCount: 0 } satisfies AppDataState),
       refreshData: loadAppData,
@@ -156,17 +130,7 @@ function App() {
   )
 
   if (state.status === 'checking') {
-    return <LoadingScreen progress={state.progress} sampleBook={state.sampleBook} />
-  }
-
-  if (state.status === 'complete') {
-    return (
-      <LoadingScreen
-        progress={state.progress}
-        sampleBook={state.sampleBook}
-        onComplete={() => setState({ status: 'ready', data: state.data })}
-      />
-    )
+    return <LoadingScreen progress={state.progress} />
   }
 
   if (state.status === 'error') {
