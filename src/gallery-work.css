@@ -121,11 +121,6 @@
   overflow-wrap: anywhere;
 }
 
-.board-loading-button {
-  width: calc(100% - 32px);
-  margin: 0 16px 16px;
-}
-
 /* Shared work screens */
 .route-loading {
   min-height: 120px;

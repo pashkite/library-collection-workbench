@@ -1,4 +1,4 @@
-import type { BootstrapProgress, DataMeta, StoredBookHolding } from '../types/library'
+import type { BootstrapProgress, DataMeta } from '../types/library'
 import type { CompactHoldings, HoldingsVersion } from './compactHoldings'
 import { getStoredVersion, replaceHoldings, updateStoredMeta } from './libraryDb'
 
@@ -35,8 +35,6 @@ export async function bootstrapHoldings(
   onProgress: (progress: BootstrapProgress) => void,
 ): Promise<{
   meta?: DataMeta
-  updated: boolean
-  sampleBook?: StoredBookHolding
   warning?: string
 }> {
   onProgress({
@@ -60,7 +58,7 @@ export async function bootstrapHoldings(
   // 기준일은 매일 바뀌므로, 도서 내용이 같으면 목록은 다시 받지 않고 기준일만 갱신합니다.
   if (storedVersion === remote.version) {
     await updateStoredMeta(remoteMeta)
-    return { meta: remoteMeta, updated: false }
+    return { meta: remoteMeta }
   }
 
   const reportDownload = (ratio: number) =>
@@ -101,6 +99,6 @@ export async function bootstrapHoldings(
   })
 
   const meta = { ...remoteMeta, totalCount }
-  const sampleBook = await replaceHoldings(source, data, meta)
-  return { meta, updated: true, sampleBook }
+  await replaceHoldings(source, data, meta)
+  return { meta }
 }

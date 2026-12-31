@@ -125,12 +125,12 @@ function getDb() {
   return dbPromise
 }
 
-/** 목록과 요약을 한 트랜잭션으로 교체하고 첫 도서를 돌려줍니다. */
+/** 목록과 요약을 한 트랜잭션으로 교체합니다. */
 export async function replaceHoldings(
   source: ArrayBuffer,
   data: CompactHoldings,
   meta: DataMeta,
-): Promise<StoredBookHolding | undefined> {
+): Promise<void> {
   const db = await getDb()
   const { version } = data
   const count = data.columns.title.length
@@ -142,12 +142,12 @@ export async function replaceHoldings(
   ])
   invalidateRuntimeSearchCaches()
   // 방금 해석한 데이터를 그대로 써서 저장소를 다시 읽지 않습니다.
-  const dataset = buildSearchDataset(decodeHoldings(data, meta.baseDate), meta)
-  searchDatasetPromise = Promise.resolve(dataset)
+  searchDatasetPromise = Promise.resolve(
+    buildSearchDataset(decodeHoldings(data, meta.baseDate), meta),
+  )
 
   // 이전 형식의 저장소는 더 이상 쓰지 않으므로 공간을 돌려줍니다.
   void deleteDB(LEGACY_DB_NAME).catch(() => undefined)
-  return dataset.rows[0]
 }
 
 export async function updateStoredMeta(meta: DataMeta) {
