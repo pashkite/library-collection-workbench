@@ -16,6 +16,11 @@ export function normalizeIsbn(value: unknown): string {
   return String(value ?? '').replace(/[^0-9Xx]/g, '').toUpperCase()
 }
 
+/** DVD 등에 붙는 일반 상품 바코드와 도서 ISBN을 구분합니다. */
+export function isBookIsbn(value: unknown): boolean {
+  return /^(97[89]\d{10}|\d{9}[\dX])$/.test(normalizeIsbn(value))
+}
+
 export function normalizeKdc(value: unknown): string {
   return String(value ?? '').trim().replace(/[^0-9.]/g, '')
 }

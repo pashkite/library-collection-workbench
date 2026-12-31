@@ -24,7 +24,7 @@ export function HomePage() {
   const [error, setError] = useState('')
   const [exporting, setExporting] = useState(false)
   const [selected, setSelected] = useState<StoredBookHolding>()
-  const { getCover, markCoverError } = useBookCovers(result.rows, { autoLoadLimit: 30 })
+  const { coverFailure, getCover, markCoverError } = useBookCovers(result.rows, { autoLoadLimit: 30 })
   const category = kdcCollections.find((item) => item.id === kdc)
 
   useEffect(() => {
@@ -81,6 +81,7 @@ export function HomePage() {
     </div>
     {query || category ? <div className="collection-filters"><span>{category?.name ?? '전체 분류'}{query ? ` · ${query}` : ''}</span><Link to={`/?view=${view}`}><X size={13} />조건 해제</Link></div> : null}
     {error ? <div className="status-message is-error" role="alert">{error}</div> : null}
+    {!loading && coverFailure ? <div className="status-message is-error" role="status">표지를 불러오지 못했습니다. 이유: {coverFailure} <Link to="/settings">알라딘 키 확인</Link></div> : null}
     {!loading && !error && result.total === 0 ? <div className="collection-empty"><Search size={32} /><h2>검색 결과가 없습니다</h2><p>다른 검색어를 입력하거나 분류 조건을 해제해 보세요.</p><Link to="/">전체 도서 보기</Link></div> : null}
     <div aria-busy={loading} className={`collection-${view}`}>
       {loading ? Array.from({length: 12}, (_, index) => <div key={index} className="collection-skeleton" aria-hidden="true" />) : view === 'grid' ? result.rows.map((book) => <article className="collection-book" key={book.id}>

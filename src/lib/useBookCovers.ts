@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { getCachedAladinDetail, lookupAladinDetail } from './aladin'
+import { AladinNotFoundError, getCachedAladinDetail, lookupAladinDetail } from './aladin'
 import { getAladinKey } from './settingsStorage'
 import { normalizeIsbn } from '../utils/normalize'
 
@@ -60,7 +60,7 @@ export function useBookCovers<T extends BookCoverSource>(
       setCoverByIsbn((current) => ({
         ...current,
         [key]: {
-          status: 'error',
+          status: coverError instanceof AladinNotFoundError ? 'missing' : 'error',
           message: coverError instanceof Error ? coverError.message : '표지 조회 실패',
         },
       }))
@@ -137,6 +137,16 @@ export function useBookCovers<T extends BookCoverSource>(
     }
   }, [autoLoad, autoLoadLimit, batchSize, loadCover, rowSignature, rows])
 
+  // 일부 도서만 표지가 없는 것은 흔하므로, 한 건도 불러오지 못했을 때만 이유를 알립니다.
+  const coverFailure = useMemo(() => {
+    if (coverLoading) return undefined
+    const covers = getUniqueCoverRows(rows).map((row) => coverByIsbn[normalizeIsbn(row.isbn)])
+    if (covers.some((cover) => cover?.status === 'loaded' || cover?.status === 'loading')) {
+      return undefined
+    }
+    return covers.find((cover) => cover?.status === 'error')?.message
+  }, [coverByIsbn, coverLoading, rows])
+
   const loadVisibleCovers = useCallback(async () => {
     if (!getAladinKey()) {
       setCoverMessage('설정 화면에서 알라딘 TTB Key를 저장하면 표지를 가져올 수 있습니다.')
@@ -168,6 +178,7 @@ export function useBookCovers<T extends BookCoverSource>(
 
   return {
     coverByIsbn,
+    coverFailure,
     coverLoading,
     coverMessage,
     getCover,

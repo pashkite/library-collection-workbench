@@ -1,5 +1,5 @@
 import type { BookHolding, StoredBookHolding } from '../types/library'
-import { toStoredHolding } from '../utils/normalize'
+import { isBookIsbn, toStoredHolding } from '../utils/normalize'
 
 const COLUMNS = [
   'title',
@@ -30,10 +30,14 @@ export interface HoldingsVersion {
 }
 
 export function encodeHoldings(rows: BookHolding[]): Omit<CompactHoldings, 'version'> {
-  // 화면 기본 정렬 순서(ISBN·제목)를 미리 맞춰 브라우저에서 정렬하지 않게 합니다.
+  // 화면 기본 순서를 미리 맞춰 브라우저에서 정렬하지 않게 합니다.
+  // 표지가 거의 없는 DVD 등이 첫 화면을 채우지 않도록 도서 ISBN이 있는 자료를 앞에 둡니다.
   const sorted = rows
-    .map((row, index) => ({ row, id: toStoredHolding(row, index, '').id }))
-    .sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0))
+    .map((row, index) => ({
+      row,
+      key: `${isBookIsbn(row.isbn) ? 0 : 1}${toStoredHolding(row, index, '').id}`,
+    }))
+    .sort((left, right) => (left.key < right.key ? -1 : left.key > right.key ? 1 : 0))
     .map(({ row }) => row)
 
   return {
